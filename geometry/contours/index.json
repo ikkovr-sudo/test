@@ -1,0 +1,74 @@
+[
+  {
+    "family": "iso9300_toroidal",
+    "d_star": 10.0,
+    "rc_over_d": 2.0,
+    "half_angle_deg": 6.0,
+    "inlet_diameter": 50.0,
+    "exit_diameter": 18.18800763871346,
+    "area_ratio": 3.3080362186589922,
+    "diffuser_length": 40.0,
+    "notes": "ISO 9300:2022 toroidal-throat CFVN; rc/d* = 2; D_inlet = 5 d*.",
+    "id": "iso9300_toroidal_d10mm",
+    "why": "Kreuzová 2024 OpenFOAM CFVN case (d*=10 mm, β=6°, Re≈1.5e5)."
+  },
+  {
+    "family": "iso9300_cylindrical",
+    "d_star": 1.0,
+    "rc_over_d": 1.0,
+    "half_angle_deg": 5.0,
+    "throat_length": 1.0,
+    "inlet_diameter": 3.0,
+    "exit_diameter": 2.399818616414784,
+    "area_ratio": 5.759129391690967,
+    "diffuser_length": 8.0,
+    "notes": "ISO 9300:2022 cylindrical-throat CFVN; rc = d*; L_cyl = d*.",
+    "id": "iso9300_cylindrical_d1mm",
+    "why": "Lambert / IMEKO cylindrical CFVN CFD setup (d*=1 mm, 5° wedge)."
+  },
+  {
+    "family": "sonic_convergent",
+    "d_star": 0.51,
+    "rc_over_d": 1.0,
+    "inlet_diameter": 1.53,
+    "exit_diameter": 0.51,
+    "area_ratio": 1.0,
+    "notes": "Convergent sonic nozzle, sharp lip, no diffuser. Sonic line sits near the exit. Use with a large vacuum chamber.",
+    "id": "sonic_lempus_d0p51mm",
+    "why": "LEMPUS-2 sonic nozzle, d*=0.51 mm, nitrogen into rarefied chamber."
+  },
+  {
+    "family": "sonic_convergent",
+    "d_star": 1.12,
+    "rc_over_d": 1.0,
+    "inlet_diameter": 3.3600000000000003,
+    "exit_diameter": 1.12,
+    "area_ratio": 1.0,
+    "notes": "Convergent sonic nozzle, sharp lip, no diffuser. Sonic line sits near the exit. Use with a large vacuum chamber.",
+    "id": "sonic_lempus_d1p12mm",
+    "why": "LEMPUS-2 sonic nozzle, d*=1.12 mm (Dubrovin et al., Aerospace 2024)."
+  },
+  {
+    "family": "thin_orifice",
+    "d_star": 1.0,
+    "t_over_d": 0.0266,
+    "plate_diameter": 8.0,
+    "notes": "Ashkenas & Sherman thin-plate orifice, t/D = 0.0266.",
+    "id": "orifice_ashkenas_d1mm",
+    "why": "Ashkenas–Sherman thin-plate sonic orifice, t/D=0.0266."
+  },
+  {
+    "family": "conical_cd",
+    "d_star": 0.24,
+    "conv_half_deg": 30.0,
+    "div_half_deg": 12.3,
+    "rc_over_r_star": 1.0,
+    "inlet_diameter": 0.96,
+    "exit_diameter": 1.55,
+    "area_ratio": 41.71006944444445,
+    "divergent_length": 2.991467837095815,
+    "notes": "Conical CD nozzle with circular-arc throat. Defaults follow LEMPUS-2.",
+    "id": "conical_lempus_d0p24mm",
+    "why": "LEMPUS-2 conical CD: d*=0.24 mm, α=12.3°, L=3 mm, da=1.55 mm."
+  }
+]
