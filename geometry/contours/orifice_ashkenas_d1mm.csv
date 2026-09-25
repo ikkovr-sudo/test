@@ -1,0 +1,6 @@
+# {"family": "thin_orifice", "d_star": 1.0, "t_over_d": 0.0266, "plate_diameter": 8.0, "notes": "Ashkenas & Sherman thin-plate orifice, t/D = 0.0266.", "id": "orifice_ashkenas_d1mm", "why": "Ashkenas–Sherman thin-plate sonic orifice, t/D=0.0266."}
+x_mm,r_mm,segment
+-0.02660000,4.00000000,plate
+-0.02660000,0.50000000,inlet_lip
+0.00000000,0.50000000,exit_lip
+0.00000000,4.00000000,plate
