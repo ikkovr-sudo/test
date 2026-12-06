@@ -11,9 +11,11 @@
 //   φ = φ_0 + α_1 h + α_2 h^2,   σ_12 по (n_g - 3).
 // Неопределённость, раздел 3 и приложение A, (18)–(21).
 //
-// Статья одновременно считает те же разложения без весов и при 0.5 ≤ p ≤ 2
-// оставляет аппроксимацию с меньшим σ. Здесь выполнен взвешенный вариант,
-// который и задан: выбор δ_RE / δ_1 / δ_2 / δ_12 идёт по взвешенным σ.
+// Наблюдаемый порядок p — аргумент минимума S^w_RE, он из данных.
+// Формальный порядок схемы задан первым: в статье верхняя граница
+// приёмки δ_RE равна формальному порядку (для их схем это 2).
+// Поэтому здесь δ_RE принимается при 0.5 ≤ p ≤ 1. Выше единицы
+// погрешность считается по δ_1 = α h, а не по δ_2 = α h^2.
 //
 // Сборка: g++ -std=c++14 -Wall -Wextra -Wpedantic -O2 -o grid_uncertainty grid_uncertainty.cpp
 //         ./grid_uncertainty              встроенный ряд
@@ -438,12 +440,21 @@ double data_range(const std::vector<Sample>& samples) {
     return (hi - lo) / static_cast<double>(samples.size() - 1);
 }
 
+// Формальный порядок схемы. В JCP 2014 верхняя граница полосы 0.5 ≤ p ≤ 2
+// — это формальный порядок их метода. Нижняя граница 0.5 эмпирическая:
+// при меньшем p оценка δ_RE слишком консервативна. Допуск 0.1 в коэффициенте
+// запаса — тот же, что переводит 2 в 2.1.
+const double kFormalOrder = 1.0;
+const double kOrderFloor = 0.5;
+const double kSafetyExtra = 0.1;
+const double kOrderRoundoff = 1e-8;
+
 bool accepts_power_series(double p) {
-    // Приложение A: δ_RE используется при 0.5 ≤ p ≤ 2.
-    // Допуск перекрывает несколько ulp: точный второй порядок иногда
-    // получается как 2 + 1e-15 из-за минимизации S.
-    const double tol = 1e-8;
-    return p >= 0.5 - tol && p <= 2.0 + tol;
+    return p >= kOrderFloor - kOrderRoundoff && p <= kFormalOrder + kOrderRoundoff;
+}
+
+bool safety_factor_band(double p) {
+    return p >= kOrderFloor - kOrderRoundoff && p < kFormalOrder + kSafetyExtra + kOrderRoundoff;
 }
 
 Fit choose_smallest_sigma(const std::vector<Fit>& candidates) {
@@ -486,25 +497,25 @@ Procedure estimate_uncertainty(const std::vector<Sample>& samples) {
     result.order_positive = result.re.ok && result.re.p > 0.0;
 
     if (result.order_positive && accepts_power_series(result.re.p)) {
-        // Приложение A: при 0.5 ≤ p ≤ 2 погрешность берётся из δ_RE.
+        // 0.5 ≤ p ≤ p* : погрешность по наблюдаемому порядку.
         result.candidates.push_back(result.re);
-        result.reason = "0.5 <= p <= 2: погрешность по взвешенному delta_RE.";
-    } else if (result.order_positive && result.re.p > 2.0) {
-        // p > 2 завышает порядок и занижает погрешность, поэтому δ_RE снимается.
-        // Сначала δ_2: при равном σ остаётся формальный второй порядок.
-        result.candidates.push_back(fit_power(samples, weight, 2.0, Model::Order2));
-        result.candidates.push_back(fit_power(samples, weight, 1.0, Model::Order1));
-        result.reason = "p > 2: delta_RE заменён на delta_1 или delta_2 с меньшим sigma.";
+        result.reason = "0.5 <= p <= 1: погрешность по взвешенному delta_RE.";
+    } else if (result.order_positive && result.re.p > kFormalOrder) {
+        // p выше формального порядка занижает погрешность. Показатель
+        // фиксируется формальным, то есть первым: δ_1 = α h.
+        result.candidates.push_back(fit_power(samples, weight, kFormalOrder, Model::Order1));
+        result.reason = "p > 1: формальный порядок первый, delta_RE заменён на delta_1.";
     } else {
-        result.candidates.push_back(fit_power(samples, weight, 2.0, Model::Order2));
-        result.candidates.push_back(fit_power(samples, weight, 1.0, Model::Order1));
+        // p < 0.5 или порядок не установлен. δ_2 не используется:
+        // его показатель выше формального порядка.
+        result.candidates.push_back(fit_power(samples, weight, kFormalOrder, Model::Order1));
         result.candidates.push_back(fit_two_term(samples, weight));
         if (!result.re.ok) {
-            result.reason = "Порядок не установлен: выбирается delta_1, delta_2 или delta_12.";
+            result.reason = "Порядок не установлен: выбирается delta_1 или delta_12.";
         } else if (!(result.re.p > 0.0)) {
-            result.reason = "p <= 0, сходимость не монотонная: выбирается delta_1, delta_2 или delta_12.";
+            result.reason = "p <= 0, сходимость не монотонная: выбирается delta_1 или delta_12.";
         } else {
-            result.reason = "p < 0.5: выбирается delta_1, delta_2 или delta_12 с меньшим sigma.";
+            result.reason = "p < 0.5: выбирается delta_1 или delta_12 с меньшим sigma.";
         }
     }
 
@@ -515,8 +526,9 @@ Procedure estimate_uncertainty(const std::vector<Sample>& samples) {
     }
 
     result.sigma_below_range = result.selected.sigma < result.delta_phi;
-    // Приложение A, шаг 3. Допуск 2.1 относится только к коэффициенту запаса.
-    if (result.order_positive && result.re.p >= 0.5 && result.re.p < 2.1 && result.sigma_below_range) {
+    // Приложение A, шаг 3. Для второго порядка допуск был p < 2.1;
+    // при формальном порядке 1 та же добавка 0.1 даёт p < 1.1.
+    if (result.order_positive && safety_factor_band(result.re.p) && result.sigma_below_range) {
         result.safety = 1.25;
     } else {
         result.safety = 3.0;
@@ -577,7 +589,11 @@ void report(std::ostream& out, const std::vector<Sample>& samples, const Procedu
 
     out << std::setprecision(10);
     out << "Сеточная неопределённость, взвешенный МНК\n";
-    out << "Eca, Hoekstra, J. Comput. Phys. 262 (2014) 104-130\n\n";
+    out << "Eca, Hoekstra, J. Comput. Phys. 262 (2014) 104-130\n";
+    out << "Формальный порядок схемы p* = " << kFormalOrder << "\n";
+    out << "delta_RE принимается при " << kOrderFloor << " <= p <= " << kFormalOrder << "\n";
+    out << "Fs = 1.25 при " << kOrderFloor << " <= p < " << (kFormalOrder + kSafetyExtra)
+        << " и sigma < Delta_phi, иначе Fs = 3\n\n";
     out << "Ряд: n_g = " << samples.size() << "\n";
     out << "Сумма весов (17) = " << sum_w << "\n";
     out << "w_i = (1/h_i) / sum(1/h_j),  nw_i = n_g * w_i\n\n";
@@ -788,6 +804,15 @@ bool self_test_exact_power(double p_exact, double alpha, double phi0) {
         std::cerr << "  dS/dp = " << residual << "\n";
         return false;
     }
+    if (p_exact >= kOrderFloor && p_exact <= kFormalOrder) {
+        if (!expect(procedure.selected.model == Model::RE, "в полосе 0.5..1 остаётся delta_RE")) {
+            return false;
+        }
+    } else if (p_exact > kFormalOrder) {
+        if (!expect(procedure.selected.model == Model::Order1, "при p* = 1 и p > 1 выбирается delta_1")) {
+            return false;
+        }
+    }
     return true;
 }
 
@@ -809,35 +834,42 @@ bool self_test_weights_and_branch() {
     }
     ok = expect(close_to(sum_w, 1.0, 1e-15, 0.0), "сумма весов") && ok;
 
-    // Точный четвёртый порядок: p > 2, δ_RE не используется, Fs = 3.
     const double grid[] = {0.002, 0.003, 0.0045, 0.0065, 0.009, 0.013};
-    std::vector<Sample> high(6);
-    for (int i = 0; i < 6; ++i) {
-        high[i].h = grid[i];
-        high[i].phi = 50.0 + 20.0 * std::pow(grid[i] / 0.002, 4.0);
-    }
-    const Procedure high_order = estimate_uncertainty(high);
-    ok = expect(high_order.ok, "процедура для p = 4") && ok;
-    ok = expect(high_order.re.ok && high_order.re.p > 2.1, "наблюдаемый p должен быть больше 2.1") && ok;
-    ok = expect(high_order.selected.model != Model::RE, "при p > 2 delta_RE не выбирается") && ok;
-    ok = expect(high_order.safety == 3.0, "Fs = 3 при p > 2.1") && ok;
-
-    // Точный второй порядок внутри [0.5, 2]: остаётся δ_RE и Fs = 1.25.
-    const Procedure second = estimate_uncertainty([&]() {
-        std::vector<Sample> data(6);
-        for (int i = 0; i < 6; ++i) {
-            data[i].h = grid[i];
-            data[i].phi = 1000.0 + 250000.0 * grid[i] * grid[i];
-        }
-        return data;
-    }());
-    ok = expect(second.ok && second.selected.model == Model::RE, "при p = 2 выбирается delta_RE") && ok;
-    ok = expect(second.safety == 1.25, "Fs = 1.25 для гладкого второго порядка") && ok;
     const double h_fine = grid[0];
-    const double phi_fine = 1000.0 + 250000.0 * h_fine * h_fine;
-    const double u = uncertainty_of(second, h_fine, phi_fine);
-    const double expected = 1.25 * std::abs(250000.0 * h_fine * h_fine);
-    ok = expect(close_to(u, expected, 1e-6, 1e-8), "U на точном ряде равен Fs*|alpha|*h^2") && ok;
+
+    // Точный первый порядок лежит в полосе 0.5 ≤ p ≤ 1.
+    std::vector<Sample> first_series(6);
+    for (int i = 0; i < 6; ++i) {
+        first_series[i].h = grid[i];
+        first_series[i].phi = 1000.0 + 4000.0 * grid[i];
+    }
+    const Procedure first = estimate_uncertainty(first_series);
+    ok = expect(first.ok && first.selected.model == Model::RE, "при p = 1 выбирается delta_RE") && ok;
+    ok = expect(first.safety == 1.25, "Fs = 1.25 для гладкого первого порядка") && ok;
+    const double phi_fine = 1000.0 + 4000.0 * h_fine;
+    const double u_first = uncertainty_of(first, h_fine, phi_fine);
+    ok = expect(close_to(u_first, 1.25 * std::abs(4000.0 * h_fine), 1e-6, 1e-8),
+                "U на точном ряде равен Fs*|alpha|*h") &&
+        ok;
+
+    // Точный второй и четвёртый порядки выше формального первого:
+    // погрешность фиксируется δ_1, Fs = 3.
+    std::vector<Sample> second_series(6);
+    std::vector<Sample> fourth_series(6);
+    for (int i = 0; i < 6; ++i) {
+        second_series[i].h = grid[i];
+        second_series[i].phi = 1000.0 + 250000.0 * grid[i] * grid[i];
+        fourth_series[i].h = grid[i];
+        fourth_series[i].phi = 50.0 + 20.0 * std::pow(grid[i] / 0.002, 4.0);
+    }
+    const Procedure second = estimate_uncertainty(second_series);
+    const Procedure fourth = estimate_uncertainty(fourth_series);
+    ok = expect(second.ok && second.re.p > 1.5 && second.re.p < 2.5, "наблюдаемый p ряда h^2") && ok;
+    ok = expect(second.selected.model == Model::Order1, "при p > 1 выбирается delta_1") && ok;
+    ok = expect(second.safety == 3.0, "Fs = 3 при наблюдаемом p = 2") && ok;
+    ok = expect(fourth.ok && fourth.re.p > 3.0, "наблюдаемый p ряда h^4") && ok;
+    ok = expect(fourth.selected.model == Model::Order1, "при p = 4 выбирается delta_1") && ok;
+    ok = expect(fourth.safety == 3.0, "Fs = 3 при p = 4") && ok;
     return ok;
 }
 
