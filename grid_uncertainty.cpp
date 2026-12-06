@@ -16,7 +16,7 @@
 // который и задан: выбор δ_RE / δ_1 / δ_2 / δ_12 идёт по взвешенным σ.
 //
 // Сборка: g++ -std=c++14 -Wall -Wextra -Wpedantic -O2 -o grid_uncertainty grid_uncertainty.cpp
-//         ./grid_uncertainty              встроенный ряд
+//         ./grid_uncertainty              встроенный ряд и fit_curve.svg
 //         ./grid_uncertainty series.txt   пары «h  phi», по одной на строку
 //         ./grid_uncertainty --self-test
 
@@ -558,6 +558,184 @@ double stationarity_residual(const std::vector<Sample>& samples, const Fit& re) 
     return term_phi - re.phi0 * term_phi0 - re.alpha1 * term_alpha;
 }
 
+double tick_step(double span, int count) {
+    const double raw = span / static_cast<double>(count);
+    const double magnitude = std::pow(10.0, std::floor(std::log10(raw)));
+    const double normalized = raw / magnitude;
+    double nice = 1.0;
+    if (normalized > 1.0) {
+        nice = 2.0;
+    }
+    if (normalized > 2.0) {
+        nice = 5.0;
+    }
+    if (normalized > 5.0) {
+        nice = 10.0;
+    }
+    return nice * magnitude;
+}
+
+std::string fit_equation(const Fit& fit) {
+    std::ostringstream text;
+    text << std::setprecision(8);
+    if (fit.model == Model::TwoTerm) {
+        text << "phi = " << fit.phi0 << " + (" << std::scientific << fit.alpha1 << ") h + (" << fit.alpha2
+             << ") h^2";
+        return text.str();
+    }
+    text << "phi = " << std::fixed << std::setprecision(6) << fit.phi0 << " + (" << std::scientific
+         << std::setprecision(6) << fit.alpha1
+         << ") h^";
+    const double rounded = std::round(fit.p);
+    if (std::abs(fit.p - rounded) < 1e-8 && rounded >= 0.0 && rounded < 100.0) {
+        text << std::fixed << std::setprecision(0) << rounded;
+    } else {
+        text << std::defaultfloat << std::setprecision(6) << fit.p;
+    }
+    return text.str();
+}
+
+std::string tick_label(double value, double step) {
+    std::ostringstream text;
+    if (step >= 1.0) {
+        text << std::fixed << std::setprecision(0) << value;
+    } else if (step >= 0.001) {
+        const int digits = static_cast<int>(std::ceil(-std::log10(step))) + 1;
+        text << std::fixed << std::setprecision(std::min(digits, 6)) << value;
+    } else {
+        text << std::scientific << std::setprecision(2) << value;
+    }
+    return text.str();
+}
+
+bool write_fit_curve(const std::string& path, const std::vector<Sample>& samples, const Fit& fit) {
+    // Кривая выбранной подгонки: phi(h) = phi0 + alpha h^p либо двухчлен.
+    if (!fit.ok || samples.empty()) {
+        return false;
+    }
+    double h_data = samples[0].h;
+    for (std::size_t i = 1; i < samples.size(); ++i) {
+        h_data = std::max(h_data, samples[i].h);
+    }
+    if (!(h_data > 0.0)) {
+        return false;
+    }
+    const double h_step = tick_step(h_data * 1.05, 4);
+    const double h_max = std::ceil((h_data * 1.02) / h_step - 1e-12) * h_step;
+
+    const int curve_points = 400;
+    std::vector<double> curve_h(curve_points);
+    std::vector<double> curve_phi(curve_points);
+    double phi_min = fit.phi0;
+    double phi_max = fit.phi0;
+    for (int i = 0; i < curve_points; ++i) {
+        const double h = h_max * static_cast<double>(i) / static_cast<double>(curve_points - 1);
+        const double phi = phi_of(fit, h);
+        curve_h[i] = h;
+        curve_phi[i] = phi;
+        if (!finite_number(phi)) {
+            return false;
+        }
+        phi_min = std::min(phi_min, phi);
+        phi_max = std::max(phi_max, phi);
+    }
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        phi_min = std::min(phi_min, samples[i].phi);
+        phi_max = std::max(phi_max, samples[i].phi);
+    }
+    const double phi_pad = 0.06 * (phi_max - phi_min);
+    if (!(phi_pad > 0.0)) {
+        return false;
+    }
+    phi_min -= phi_pad;
+    phi_max += phi_pad;
+
+    const double width = 960.0;
+    const double height = 640.0;
+    const double left = 88.0;
+    const double right = 64.0;
+    const double top = 86.0;
+    const double bottom = 68.0;
+    const double plot_w = width - left - right;
+    const double plot_h = height - top - bottom;
+    const double h_min = 0.0;
+
+    const auto x_of = [&](double h) { return left + (h - h_min) / (h_max - h_min) * plot_w; };
+    const auto y_of = [&](double phi) { return top + (phi_max - phi) / (phi_max - phi_min) * plot_h; };
+
+    std::ofstream out(path.c_str());
+    if (!out) {
+        return false;
+    }
+    out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
+    out << "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"960\" height=\"640\" viewBox=\"0 0 960 640\">\n";
+    out << "<rect width=\"960\" height=\"640\" fill=\"#ffffff\"/>\n";
+    out << "<text x=\"88\" y=\"36\" font-family=\"DejaVu Sans, Liberation Sans, sans-serif\" font-size=\"22\" "
+           "fill=\"#1a1a1a\">Степенная кривая</text>\n";
+    out << "<text x=\"88\" y=\"64\" font-family=\"DejaVu Sans, Liberation Sans, sans-serif\" font-size=\"16\" "
+           "fill=\"#1f4e79\">"
+        << fit_equation(fit) << "</text>\n";
+
+    const double phi_step = tick_step(phi_max - phi_min, 6);
+    out << std::fixed << std::setprecision(4);
+    for (double h = 0.0; h <= h_max + 1e-9 * h_max; h += h_step) {
+        const double x = x_of(h);
+        out << "<line x1=\"" << x << "\" y1=\"" << top << "\" x2=\"" << x << "\" y2=\"" << (top + plot_h)
+            << "\" stroke=\"#e4e4e4\" stroke-width=\"1\"/>\n";
+        out << "<text x=\"" << x << "\" y=\"" << (top + plot_h + 24)
+            << "\" text-anchor=\"middle\" font-family=\"DejaVu Sans, Liberation Sans, sans-serif\" font-size=\"13\" "
+               "fill=\"#333333\">"
+            << tick_label(h, h_step) << "</text>\n";
+    }
+    for (double phi = std::ceil(phi_min / phi_step) * phi_step; phi <= phi_max + 0.5 * phi_step; phi += phi_step) {
+        if (phi < phi_min - 0.5 * phi_step || phi > phi_max + 0.5 * phi_step) {
+            continue;
+        }
+        const double y = y_of(phi);
+        out << "<line x1=\"" << left << "\" y1=\"" << y << "\" x2=\"" << (left + plot_w) << "\" y2=\"" << y
+            << "\" stroke=\"#e4e4e4\" stroke-width=\"1\"/>\n";
+        out << "<text x=\"" << (left - 10) << "\" y=\"" << (y + 4)
+            << "\" text-anchor=\"end\" font-family=\"DejaVu Sans, Liberation Sans, sans-serif\" font-size=\"13\" "
+               "fill=\"#333333\">"
+            << tick_label(phi, phi_step) << "</text>\n";
+    }
+
+    out << "<rect x=\"" << left << "\" y=\"" << top << "\" width=\"" << plot_w << "\" height=\"" << plot_h
+        << "\" fill=\"none\" stroke=\"#222222\" stroke-width=\"1.2\"/>\n";
+
+    out << "<polyline fill=\"none\" stroke=\"#1f4e79\" stroke-width=\"2.2\" points=\"";
+    for (int i = 0; i < curve_points; ++i) {
+        if (i > 0) {
+            out << " ";
+        }
+        out << x_of(curve_h[i]) << "," << y_of(curve_phi[i]);
+    }
+    out << "\"/>\n";
+
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        out << "<circle cx=\"" << x_of(samples[i].h) << "\" cy=\"" << y_of(samples[i].phi)
+            << "\" r=\"4.5\" fill=\"#c0392b\" stroke=\"#ffffff\" stroke-width=\"1.2\"/>\n";
+    }
+
+    out << "<text x=\"" << (left + plot_w / 2.0) << "\" y=\"" << (height - 16)
+        << "\" text-anchor=\"middle\" font-family=\"DejaVu Sans, Liberation Sans, sans-serif\" font-size=\"16\" "
+           "fill=\"#1a1a1a\">h</text>\n";
+    out << "<text x=\"22\" y=\"" << (top + plot_h / 2.0)
+        << "\" text-anchor=\"middle\" font-family=\"DejaVu Sans, Liberation Sans, sans-serif\" font-size=\"16\" "
+           "fill=\"#1a1a1a\" transform=\"rotate(-90 22 "
+        << (top + plot_h / 2.0) << ")\">phi</text>\n";
+    out << "<circle cx=\"" << (left + 16) << "\" cy=\"" << (top + 22)
+        << "\" r=\"4.5\" fill=\"#c0392b\" stroke=\"#ffffff\" stroke-width=\"1.2\"/>\n";
+    out << "<text x=\"" << (left + 28) << "\" y=\"" << (top + 27)
+        << "\" font-family=\"DejaVu Sans, Liberation Sans, sans-serif\" font-size=\"14\" fill=\"#1a1a1a\">ряд</text>\n";
+    out << "<line x1=\"" << (left + 16) << "\" y1=\"" << (top + 46) << "\" x2=\"" << (left + 46) << "\" y2=\""
+        << (top + 46) << "\" stroke=\"#1f4e79\" stroke-width=\"2.2\"/>\n";
+    out << "<text x=\"" << (left + 54) << "\" y=\"" << (top + 51)
+        << "\" font-family=\"DejaVu Sans, Liberation Sans, sans-serif\" font-size=\"14\" fill=\"#1a1a1a\">подгонка</text>\n";
+    out << "</svg>\n";
+    return static_cast<bool>(out);
+}
+
 std::size_t finest_index(const std::vector<Sample>& samples) {
     std::size_t index = 0;
     for (std::size_t i = 1; i < samples.size(); ++i) {
@@ -880,5 +1058,14 @@ int main(int argc, char** argv) {
 
     const Procedure procedure = estimate_uncertainty(samples);
     report(std::cout, samples, procedure);
-    return procedure.ok ? 0 : 1;
+    if (!procedure.ok) {
+        return 1;
+    }
+    const std::string curve_path = "fit_curve.svg";
+    if (!write_fit_curve(curve_path, samples, procedure.selected)) {
+        std::cerr << "Не удалось записать " << curve_path << "\n";
+        return 1;
+    }
+    std::cout << "\nСтепенная кривая записана в " << curve_path << "\n";
+    return 0;
 }
